@@ -8,7 +8,7 @@ from src.api.deps import get_current_user, get_current_tenant
 from src.infrastructure.db.session import get_db
 from src.infrastructure.db.repositories.product_repo import ProductRepository
 from src.core.models import Tenant, User
-from src.domain.schemas import ProductCreate, ProductResponse
+from src.domain.schemas import ProductCreate, ProductResponse, ProductUpdate, PriceHistoryResponse
 
 router = APIRouter()
 
@@ -66,3 +66,56 @@ async def delete_product(
     if not success:
         raise HTTPException(status_code=404, detail="Product not found")
     return {"message": "Deleted"}
+
+
+@router.patch("/{product_id}")
+async def update_product(
+    product_id: int,
+    updates: ProductUpdate,
+    tenant: Tenant = Depends(get_current_tenant),
+    db: Session = Depends(get_db)
+):
+    """更新商品信息（租户隔离）"""
+    repo = ProductRepository(db)
+    product = repo.update(tenant.id, product_id, updates.model_dump(exclude_unset=True))
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return ProductResponse.model_validate(product)
+
+
+@router.get("/{product_id}/history", response_model=List[PriceHistoryResponse])
+async def get_product_history(
+    product_id: int,
+    tenant: Tenant = Depends(get_current_tenant),
+    db: Session = Depends(get_db)
+):
+    """获取商品价格历史（租户隔离）"""
+    repo = ProductRepository(db)
+    history = repo.get_history(product_id, tenant.id)
+    return [{"crawl_time": h.crawl_time, "price": float(h.price), "crawl_status": h.crawl_status} for h in history]
+
+
+@router.get("/{product_id}/alerts")
+async def get_product_alerts(
+    product_id: int,
+    tenant: Tenant = Depends(get_current_tenant),
+    db: Session = Depends(get_db)
+):
+    """获取商品告警规则（租户隔离）"""
+    from sqlalchemy import text
+    from src.config import config
+    from sqlalchemy import create_engine
+
+    engine = create_engine(config.db.DATABASE_URL)
+    with engine.connect() as conn:
+        result = conn.execute(text("""
+            SELECT r.id, r.rule_type, r.threshold, r.is_active
+            FROM alert_rules r
+            JOIN products p ON r.product_fk = p.id
+            WHERE r.product_fk = :product_id
+              AND p.tenant_id = :tenant_id
+              AND r.is_active = true
+            ORDER BY r.id
+        """), {"product_id": product_id, "tenant_id": tenant.id})
+        alerts = [dict(row._mapping) for row in result]
+        return [{"id": a["id"], "rule_type": a["rule_type"], "threshold": float(a["threshold"]), "is_active": a["is_active"]} for a in alerts]
