@@ -103,19 +103,11 @@ async def get_product_alerts(
 ):
     """获取商品告警规则（租户隔离）"""
     from sqlalchemy import text
-    from src.config import config
-    from sqlalchemy import create_engine
-
-    engine = create_engine(config.db.DATABASE_URL)
-    with engine.connect() as conn:
-        result = conn.execute(text("""
-            SELECT r.id, r.rule_type, r.threshold, r.is_active
-            FROM alert_rules r
-            JOIN products p ON r.product_fk = p.id
-            WHERE r.product_fk = :product_id
-              AND p.tenant_id = :tenant_id
-              AND r.is_active = true
-            ORDER BY r.id
-        """), {"product_id": product_id, "tenant_id": tenant.id})
-        alerts = [dict(row._mapping) for row in result]
-        return [{"id": a["id"], "rule_type": a["rule_type"], "threshold": float(a["threshold"]), "is_active": a["is_active"]} for a in alerts]
+    result = db.execute(text("""
+        SELECT a.id, a.alert_type as rule_type, a.threshold, a.is_active
+        FROM alert_rules a
+        JOIN products p ON a.product_fk = p.id
+        WHERE p.id = :product_id AND p.tenant_id = :tenant_id AND a.is_active = true
+    """), {"product_id": product_id, "tenant_id": tenant.id})
+    alerts = [dict(row._mapping) for row in result]
+    return [{"id": a["id"], "rule_type": a["rule_type"], "threshold": float(a["threshold"]), "is_active": a["is_active"]} for a in alerts]
