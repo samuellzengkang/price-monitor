@@ -7,6 +7,8 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.datatables.net/1.13.6/css/dataTables.bootstrap5.min.css" rel="stylesheet">
     <link href="/css/custom.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 </head>
 <body>
     <!-- 顶部导航 -->
@@ -83,9 +85,17 @@
                 </table>
             </div>
         </div>
-    </div>
 
-    <!-- 添加商品Modal -->
+        <!-- 价格走势图 -->
+        <div class="card border-0 shadow-sm mt-4">
+            <div class="card-header bg-white py-3">
+                <h5 class="card-title mb-0">价格走势图</h5>
+            </div>
+            <div class="card-body">
+                <canvas id="dashboardTrendChart" height="200"></canvas>
+            </div>
+        </div>
+    </div>
     <div class="modal fade" id="addProductModal" tabindex="-1">
         <div class="modal-dialog">
             <div class="modal-content">
@@ -122,6 +132,72 @@
         </div>
     </div>
 
+    <!-- 商品详情Modal -->
+    <div class="modal fade" id="productModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="modalProductName">商品详情</h5>
+                    <span class="badge bg-primary ms-2" id="modalPlatform"></span>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <ul class="nav nav-tabs" id="productTab">
+                    <li class="nav-item">
+                        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#basicInfo">基本信息</button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#priceTrend">价格走势</button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#alertRules">告警规则</button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#priceHistory">价格历史</button>
+                    </li>
+                </ul>
+                <div class="tab-content p-3">
+                    <div class="tab-pane fade show active" id="basicInfo">
+                        <form id="productForm">
+                            <div class="mb-3">
+                                <label class="form-label">商品名称</label>
+                                <input type="text" class="form-control" id="editProductName">
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">目标价格</label>
+                                <input type="number" class="form-control" id="editTargetPrice" step="0.01">
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">监控状态</label>
+                                <select class="form-select" id="editIsActive">
+                                    <option value="true">启用</option>
+                                    <option value="false">禁用</option>
+                                </select>
+                            </div>
+                            <button type="submit" class="btn btn-primary">保存</button>
+                        </form>
+                    </div>
+                    <div class="tab-pane fade" id="priceTrend">
+                        <canvas id="modalTrendChart" height="300"></canvas>
+                    </div>
+                    <div class="tab-pane fade" id="alertRules">
+                        <ul class="list-group" id="alertRulesList"></ul>
+                    </div>
+                    <div class="tab-pane fade" id="priceHistory">
+                        <table class="table table-striped" id="historyTable">
+                            <thead>
+                                <tr><th>时间</th><th>价格</th><th>状态</th></tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">关闭</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
     <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
@@ -129,6 +205,7 @@
     <script src="/js/storage.js"></script>
     <script src="/js/api.js"></script>
     <script src="/js/auth.js"></script>
+    <script src="/js/charts.js"></script>
     <script src="/js/dashboard.js"></script>
 </body>
 </html>
