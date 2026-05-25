@@ -16,20 +16,22 @@ document.getElementById('logoutBtn').addEventListener('click', handleLogout);
 let productsTable;
 
 async function loadDashboard() {
-    // 加载统计
-    const stats = await api.getStats();
-    if (stats) {
-        document.getElementById('statProducts').textContent = stats.total_products || 0;
-        document.getElementById('statCrawls').textContent = stats.today_crawls || 0;
-        document.getElementById('statChanges').textContent = stats.price_changes || 0;
-        document.getElementById('statAlerts').textContent = stats.pending_alerts || 0;
-    }
+    try {
+        // 加载统计
+        const stats = await api.getStats();
+        if (stats) {
+            document.getElementById('statProducts').textContent = stats.total_products || 0;
+            document.getElementById('statCrawls').textContent = stats.today_crawls || 0;
+            document.getElementById('statChanges').textContent = stats.price_changes || 0;
+            document.getElementById('statAlerts').textContent = stats.pending_alerts || 0;
+        }
 
-    // 加载商品列表
-    const products = await api.getProducts();
-    const prices = await api.getPrices();
+        // 加载商品列表
+        const products = await api.getProducts();
+        const prices = await api.getPrices();
 
-    if (products) {
+        if (!products || !Array.isArray(products)) return;
+
         // 使用columns对象格式以保留product.id
         productsTable = $('#productsTable').DataTable({
             data: products,
@@ -42,9 +44,13 @@ async function loadDashboard() {
                 {data: 'is_active', render: function(data) {
                     return data ? '<span class="badge bg-success">活跃</span>' : '<span class="badge bg-secondary">暂停</span>';
                 }},
-                {data: null, render: function(data) {
-                    return '<button class="btn btn-sm btn-outline-danger delete-btn" data-id="' + data.id + '">删除</button>';
-                }, orderable: false}
+                {data: null, orderable: false, render: function(data) {
+                    const btn = document.createElement('button');
+                    btn.className = 'btn btn-sm btn-outline-danger delete-btn';
+                    btn.textContent = '删除';
+                    btn.dataset.id = data.id;
+                    return btn.outerHTML;
+                }}
             ],
             pageLength: 10,
             language: {
@@ -54,6 +60,9 @@ async function loadDashboard() {
 
         // 渲染走势图
         Charts.renderDashboardTrend(products, prices || []);
+    } catch (error) {
+        console.error('加载Dashboard失败:', error);
+        alert('加载失败，请刷新页面重试');
     }
 }
 
@@ -74,101 +83,137 @@ $('#productsTable tbody').on('click', '.delete-btn', function(e) {
 });
 
 async function showProductModal(productId) {
-    const modal = new bootstrap.Modal(document.getElementById('productModal'));
+    try {
+        const modal = new bootstrap.Modal(document.getElementById('productModal'));
 
-    // 获取商品详情
-    const product = await api.getProducts();
-    const productData = product.find(p => p.id === productId);
+        // 获取商品详情
+        const products = await api.getProducts();
+        if (!products || !Array.isArray(products)) {
+            alert('加载商品详情失败');
+            return;
+        }
+        const productData = products.find(p => p.id === productId);
 
-    if (!productData) {
-        alert('商品不存在');
-        return;
+        if (!productData) {
+            alert('商品不存在');
+            return;
+        }
+
+        // 基本信息
+        document.getElementById('modalProductName').textContent = productData.product_name || productData.product_id;
+        document.getElementById('modalPlatform').textContent = productData.platform;
+        document.getElementById('editProductName').value = productData.product_name || '';
+        document.getElementById('editTargetPrice').value = productData.target_price || '';
+        document.getElementById('editIsActive').value = productData.is_active ? 'true' : 'false';
+
+        // 价格历史
+        const history = await api.getHistory(productId);
+        Charts.renderModalTrend(history);
+
+        // 告警规则
+        const alerts = await api.getProductAlerts(productId);
+        const alertList = document.getElementById('alertRulesList');
+        alertList.innerHTML = '';
+        if (alerts && Array.isArray(alerts)) {
+            alerts.forEach(alert => {
+                const li = document.createElement('li');
+                li.className = 'list-group-item';
+                li.textContent = alert.rule_type + ': 阈值 ' + alert.threshold + ' (' + (alert.is_active ? '启用' : '禁用') + ')';
+                alertList.appendChild(li);
+            });
+        }
+
+        // 价格历史表格 - 使用textContent防止XSS
+        const historyBody = document.querySelector('#historyTable tbody');
+        historyBody.innerHTML = '';
+        if (history && Array.isArray(history)) {
+            history.slice(0, 20).forEach(h => {
+                const tr = document.createElement('tr');
+                const td1 = document.createElement('td');
+                td1.textContent = h.crawl_time ? h.crawl_time.slice(0, 19) : '-';
+                const td2 = document.createElement('td');
+                td2.textContent = h.price || '-';
+                const td3 = document.createElement('td');
+                td3.textContent = h.crawl_status || '-';
+                tr.appendChild(td1);
+                tr.appendChild(td2);
+                tr.appendChild(td3);
+                historyBody.appendChild(tr);
+            });
+        }
+
+        // 保存productId用于编辑
+        document.getElementById('productForm').dataset.productId = productId;
+
+        modal.show();
+    } catch (error) {
+        console.error('加载商品详情失败:', error);
+        alert('加载商品详情失败');
     }
-
-    // 基本信息
-    document.getElementById('modalProductName').textContent = productData.product_name || productData.product_id;
-    document.getElementById('modalPlatform').textContent = productData.platform;
-    document.getElementById('editProductName').value = productData.product_name || '';
-    document.getElementById('editTargetPrice').value = productData.target_price || '';
-    document.getElementById('editIsActive').value = productData.is_active ? 'true' : 'false';
-
-    // 价格历史
-    const history = await api.getHistory(productId);
-    Charts.renderModalTrend(history);
-
-    // 告警规则
-    const alerts = await api.getProductAlerts(productId);
-    const alertList = document.getElementById('alertRulesList');
-    alertList.innerHTML = '';
-    alerts.forEach(alert => {
-        const li = document.createElement('li');
-        li.className = 'list-group-item';
-        li.textContent = alert.rule_type + ': 阈值 ' + alert.threshold + ' (' + (alert.is_active ? '启用' : '禁用') + ')';
-        alertList.appendChild(li);
-    });
-
-    // 价格历史表格
-    const historyBody = document.querySelector('#historyTable tbody');
-    historyBody.innerHTML = '';
-    history.slice(0, 20).forEach(h => {
-        const tr = document.createElement('tr');
-        tr.innerHTML = '<td>' + h.crawl_time.slice(0, 19) + '</td><td>' + h.price + '</td><td>' + h.crawl_status + '</td>';
-        historyBody.appendChild(tr);
-    });
-
-    // 保存productId用于编辑
-    document.getElementById('productForm').dataset.productId = productId;
-
-    modal.show();
 }
 
 // 编辑保存
 document.getElementById('productForm').addEventListener('submit', async function(e) {
     e.preventDefault();
-    const productId = this.dataset.productId;
-    const updates = {
-        product_name: document.getElementById('editProductName').value,
-        target_price: parseFloat(document.getElementById('editTargetPrice').value) || null,
-        is_active: document.getElementById('editIsActive').value === 'true'
-    };
-    await api.updateProduct(productId, updates);
-    bootstrap.Modal.getInstance(document.getElementById('productModal')).hide();
-    // 重新加载表格数据
-    productsTable.destroy();
-    loadDashboard();
+    try {
+        const productId = this.dataset.productId;
+        const updates = {
+            product_name: document.getElementById('editProductName').value,
+            target_price: parseFloat(document.getElementById('editTargetPrice').value) || null,
+            is_active: document.getElementById('editIsActive').value === 'true'
+        };
+        await api.updateProduct(productId, updates);
+        bootstrap.Modal.getInstance(document.getElementById('productModal')).hide();
+        // 重新加载表格数据
+        productsTable.destroy();
+        loadDashboard();
+    } catch (error) {
+        console.error('更新商品失败:', error);
+        alert('更新失败，请重试');
+    }
 });
 
 async function deleteProduct(id) {
     if (confirm('确定删除此商品？')) {
-        await api.deleteProduct(id);
-        productsTable.destroy();
-        loadDashboard();
+        try {
+            await api.deleteProduct(id);
+            productsTable.destroy();
+            loadDashboard();
+        } catch (error) {
+            console.error('删除商品失败:', error);
+            alert('删除失败，请重试');
+        }
     }
 }
 
 async function addProduct() {
-    const platform = document.getElementById('platform').value;
-    const url = document.getElementById('productUrl').value;
-    const targetPrice = document.getElementById('targetPrice').value;
+    try {
+        const platform = document.getElementById('platform').value;
+        const url = document.getElementById('productUrl').value;
+        const targetPrice = document.getElementById('targetPrice').value;
 
-    // 从URL解析product_id
-    const productId = extractProductId(url, platform);
+        // 从URL解析product_id
+        const productId = extractProductId(url, platform);
 
-    const data = {
-        platform,
-        product_id: productId,
-        product_url: url,
-        target_price: targetPrice ? parseFloat(targetPrice) : null
-    };
+        const data = {
+            platform,
+            product_id: productId,
+            product_url: url,
+            target_price: targetPrice ? parseFloat(targetPrice) : null
+        };
 
-    const result = await api.createProduct(data);
-    if (result) {
-        bootstrap.Modal.getInstance(document.getElementById('addProductModal')).hide();
-        // 重新加载表格数据
-        if (productsTable) {
-            productsTable.destroy();
+        const result = await api.createProduct(data);
+        if (result) {
+            bootstrap.Modal.getInstance(document.getElementById('addProductModal')).hide();
+            // 重新加载表格数据
+            if (productsTable) {
+                productsTable.destroy();
+            }
+            loadDashboard();
         }
-        loadDashboard();
+    } catch (error) {
+        console.error('添加商品失败:', error);
+        alert('添加失败，请重试');
     }
 }
 
