@@ -111,7 +111,7 @@ async def get_product_alerts(
         raise HTTPException(status_code=404, detail="Product not found")
     from sqlalchemy import text
     result = db.execute(text("""
-        SELECT a.id, a.alert_type as rule_type, a.threshold, a.is_active
+        SELECT a.id, a.rule_type, a.threshold, a.is_active
         FROM alert_rules a
         JOIN products p ON a.product_fk = p.id
         WHERE p.id = :product_id AND p.tenant_id = :tenant_id AND a.is_active = true
