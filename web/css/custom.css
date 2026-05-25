@@ -26,3 +26,27 @@
     font-weight: 600;
     color: #475569;
 }
+
+/* Modal Tab样式 */
+#productModal .nav-tabs {
+    border-bottom: 1px solid #dee2e6;
+}
+
+#productModal .tab-content {
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+/* 图表样式 */
+#dashboardTrendChart {
+    max-height: 200px;
+}
+
+#modalTrendChart {
+    max-height: 300px;
+}
+
+/* 表格行可点击提示 */
+#productsTable tbody tr:hover {
+    cursor: pointer;
+}
