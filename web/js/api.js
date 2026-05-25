@@ -73,6 +73,18 @@ class ApiClient {
         return this.request('DELETE', `/products/${id}`);
     }
 
+    async updateProduct(id, data) {
+        return this.request('PATCH', `/products/${id}`, data);
+    }
+
+    async getHistory(id) {
+        return this.request('GET', `/products/${id}/history`);
+    }
+
+    async getProductAlerts(id) {
+        return this.request('GET', `/products/${id}/alerts`);
+    }
+
     // 价格API
     async getPrices() {
         return this.request('GET', '/prices/latest');
