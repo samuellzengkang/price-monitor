@@ -68,7 +68,7 @@ async def delete_product(
     return {"message": "Deleted"}
 
 
-@router.patch("/{product_id}")
+@router.patch("/{product_id}", response_model=ProductResponse)
 async def update_product(
     product_id: int,
     updates: ProductUpdate,
@@ -91,6 +91,9 @@ async def get_product_history(
 ):
     """获取商品价格历史（租户隔离）"""
     repo = ProductRepository(db)
+    product = repo.get_by_id(tenant.id, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
     history = repo.get_history(product_id, tenant.id)
     return [{"crawl_time": h.crawl_time, "price": float(h.price), "crawl_status": h.crawl_status} for h in history]
 
@@ -102,6 +105,10 @@ async def get_product_alerts(
     db: Session = Depends(get_db)
 ):
     """获取商品告警规则（租户隔离）"""
+    repo = ProductRepository(db)
+    product = repo.get_by_id(tenant.id, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
     from sqlalchemy import text
     result = db.execute(text("""
         SELECT a.id, a.alert_type as rule_type, a.threshold, a.is_active
