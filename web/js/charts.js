@@ -22,6 +22,11 @@ const Charts = {
             };
         });
 
+        if (datasets.length === 0 || datasets.every(d => d.data.length === 0)) {
+            console.warn('No price data available for chart');
+            return;
+        }
+
         this.dashboardChart = new Chart(ctx, {
             type: 'line',
             data: {datasets},
@@ -43,15 +48,19 @@ const Charts = {
             this.modalChart.destroy();
         }
 
-        const sortedData = historyData.sort((a, b) => new Date(a.crawl_time) - new Date(b.crawl_time));
+        if (!historyData || historyData.length === 0) {
+            console.warn('No history data available');
+            return;
+        }
+
+        const sortedData = [...historyData].sort((a, b) => new Date(a.crawl_time) - new Date(b.crawl_time));
 
         this.modalChart = new Chart(ctx, {
             type: 'line',
             data: {
-                labels: sortedData.map(h => h.crawl_time.slice(0, 10)),
                 datasets: [{
                     label: '价格',
-                    data: sortedData.map(h => h.price),
+                    data: sortedData.map(h => ({x: h.crawl_time, y: h.price})),
                     borderColor: '#2563eb',
                     tension: 0.1,
                     fill: false
@@ -60,6 +69,7 @@ const Charts = {
             options: {
                 responsive: true,
                 scales: {
+                    x: {type: 'time', time: {unit: 'day'}, title: {display: true, text: '日期'}},
                     y: {title: {display: true, text: '价格'}}
                 }
             }
