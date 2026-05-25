@@ -5,6 +5,8 @@ from typing import Optional, List, Dict, Any
 from src.models.product import Product
 from datetime import datetime
 
+
+
 class ProductRepository:
     """商品数据操作（租户隔离）"""
 
@@ -50,6 +52,14 @@ class ProductRepository:
         product.is_active = False
         self.session.commit()
         return True
+
+    def get_history(self, product_id: int, tenant_id: int, limit: int = 30) -> List["PriceHistory"]:
+        """获取商品价格历史（租户隔离）"""
+        from src.models.price_history import PriceHistory
+        return self.session.query(PriceHistory).join(Product).filter(
+            PriceHistory.product_fk == product_id,
+            Product.tenant_id == tenant_id
+        ).order_by(PriceHistory.crawl_time.desc()).limit(limit).all()
 
     def count_by_tenant(self, tenant_id: int) -> int:
         """统计租户商品数量"""
