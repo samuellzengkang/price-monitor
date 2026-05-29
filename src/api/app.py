@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from src.config import config, PROJECT_ROOT
 from src.api.middleware import TenantRateLimitMiddleware
-from src.api.routers import auth, products, prices, alerts, monitor, stats, platforms, settings, billing
+from src.api.routers import auth, products, prices, alerts, monitor, stats, platforms, settings, billing, analytics, advisor
 from src.infrastructure.db.session import get_db
 
 # 创建应用
@@ -41,6 +41,8 @@ app.include_router(stats.router, prefix="/api/stats", tags=["统计"])
 app.include_router(platforms.router, prefix="/api/platforms", tags=["平台"])
 app.include_router(settings.router, prefix="/api/settings", tags=["设置"])
 app.include_router(billing.router, prefix="/api/billing", tags=["计费"])
+app.include_router(analytics.router, prefix="/api/analytics", tags=["分析"])
+app.include_router(advisor.router, prefix="/api/advisor", tags=["定价建议"])
 
 # 静态文件
 web_dir = PROJECT_ROOT / "web"
