@@ -6,7 +6,7 @@ from typing import List
 
 from src.api.deps import get_current_user, get_current_tenant
 from src.infrastructure.db.session import get_db
-from src.infrastructure.db.repositories.product_repo import ProductRepository
+from src.infrastructure.db.repositories.product_repo import ProductRepository, QuotaExceededError
 from src.core.models import Tenant, User
 from src.domain.schemas import ProductCreate, ProductResponse, ProductUpdate, PriceHistoryResponse
 
@@ -28,7 +28,7 @@ async def create_product(
     tenant: Tenant = Depends(get_current_tenant),
     db: Session = Depends(get_db)
 ):
-    """创建商品（租户隔离）"""
+    """创建商品（租户隔离+配额检查）"""
     repo = ProductRepository(db)
 
     # 检查是否已存在
@@ -38,8 +38,20 @@ async def create_product(
     if existing:
         raise HTTPException(status_code=400, detail="Product already exists")
 
-    product = repo.create(tenant.id, data.model_dump())
-    return ProductResponse.model_validate(product)
+    try:
+        product = repo.create(tenant.id, data.model_dump())
+        return ProductResponse.model_validate(product)
+    except QuotaExceededError as e:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "quota_exceeded",
+                "message": f"商品配额超限，当前{e.current}个，上限{e.limit}个",
+                "current": e.current,
+                "limit": e.limit,
+                "upgrade_hint": "请升级套餐以增加配额"
+            }
+        )
 
 @router.get("/{product_id}", response_model=ProductResponse)
 async def get_product(

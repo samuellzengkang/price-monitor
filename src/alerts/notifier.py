@@ -268,23 +268,28 @@ class DingTalkNotifier(BaseNotifier):
 
 
 class MultiPlatformNotifier:
-    """多平台推送通知器"""
+    """多平台推送通知器（支持租户级Webhook）"""
 
-    def __init__(self):
+    def __init__(self, tenant_webhook_url: str = None):
+        self.tenant_webhook_url = tenant_webhook_url
         self.notifiers: List[BaseNotifier] = []
         self._init_notifiers()
 
     def _init_notifiers(self):
-        """初始化所有配置的推送平台"""
-        # 企业微信
+        """初始化推送平台"""
+        # 优先使用租户级Webhook（企业微信格式）
+        if self.tenant_webhook_url:
+            self.notifiers.append(WeComNotifier(self.tenant_webhook_url))
+            logger.info(f"[通知] 使用租户级Webhook")
+            return
+
+        # 回退：全局环境变量配置
         if os.getenv("WECOM_WEBHOOK_URL"):
             self.notifiers.append(WeComNotifier())
 
-        # 飞书
         if os.getenv("FEISHU_WEBHOOK_URL"):
             self.notifiers.append(FeishuNotifier())
 
-        # 钉钉
         if os.getenv("DINGTALK_WEBHOOK_URL"):
             self.notifiers.append(DingTalkNotifier())
 
@@ -311,8 +316,24 @@ class MultiPlatformNotifier:
         return [n.platform_name for n in self.notifiers]
 
 
+def get_tenant_webhook_url(db_url: str, tenant_id: int) -> Optional[str]:
+    """从数据库获取租户Webhook URL"""
+    from sqlalchemy import create_engine, text
+    engine = create_engine(db_url)
+    with engine.connect() as conn:
+        result = conn.execute(text("""
+            SELECT webhook_url FROM tenant_plans WHERE tenant_id = :tenant_id
+        """), {"tenant_id": tenant_id})
+        row = result.fetchone()
+        return row[0] if row and row[0] else None
+
+
 # 便捷函数
-def send_price_alert(alert: Dict) -> List[Dict]:
-    """发送价格告警（自动使用所有配置的平台）"""
-    notifier = MultiPlatformNotifier()
+def send_price_alert(alert: Dict, tenant_id: int = None, db_url: str = None) -> List[Dict]:
+    """发送价格告警（支持租户级Webhook）"""
+    webhook_url = None
+    if tenant_id and db_url:
+        webhook_url = get_tenant_webhook_url(db_url, tenant_id)
+
+    notifier = MultiPlatformNotifier(webhook_url)
     return notifier.send_alert(alert)
