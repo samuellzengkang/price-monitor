@@ -28,6 +28,7 @@ from src.crawlers.taobao import TaobaoCrawler
 from src.crawlers.jd import JDCrawler
 from src.crawlers.alibaba import AlibabaCrawler
 from src.crawlers.doudian import DoudianCrawler
+from src.crawlers.resilience import get_circuit_breaker, RetryWithBackoff
 
 logger = logging.getLogger(__name__)
 
@@ -149,16 +150,71 @@ class PriceMonitorEngine:
         self.browser_data_dir = Path(config.crawler.BROWSER_DATA_DIR)
         self.headless = config.crawler.CRAWL_HEADLESS
 
-    def get_active_products(self) -> List[Dict]:
-        """获取所有活跃监控商品"""
+    def create_crawl_job(
+        self,
+        tenant_id: int,
+        job_type: str = "scheduled",
+        trigger_source: str = "scheduler"
+    ) -> int:
+        """创建爬取任务记录"""
         with self.Session() as session:
             result = session.execute(text("""
+                INSERT INTO crawl_jobs (tenant_id, job_type, status, started_at, trigger_source)
+                VALUES (:tenant_id, :job_type, 'running', NOW(), :trigger_source)
+                RETURNING id
+            """), {"tenant_id": tenant_id, "job_type": job_type, "trigger_source": trigger_source})
+            session.commit()
+            return result.fetchone()[0]
+
+    def update_crawl_job(
+        self,
+        job_id: int,
+        status: str,
+        products_total: int,
+        products_success: int,
+        products_failed: int,
+        alerts_triggered: int = 0,
+        error_msg: str = None
+    ):
+        """更新爬取任务记录"""
+        with self.Session() as session:
+            session.execute(text("""
+                UPDATE crawl_jobs SET
+                    status = :status,
+                    finished_at = NOW(),
+                    products_total = :products_total,
+                    products_success = :products_success,
+                    products_failed = :products_failed,
+                    alerts_triggered = :alerts_triggered,
+                    error_msg = :error_msg
+                WHERE id = :job_id
+            """), {
+                "job_id": job_id,
+                "status": status,
+                "products_total": products_total,
+                "products_success": products_success,
+                "products_failed": products_failed,
+                "alerts_triggered": alerts_triggered,
+                "error_msg": error_msg,
+            })
+            session.commit()
+
+    def get_active_products(self, tenant_id: Optional[int] = None) -> List[Dict]:
+        """获取活跃监控商品（可选租户隔离）"""
+        with self.Session() as session:
+            sql = """
                 SELECT p.id, p.platform, p.product_id, p.product_url, p.product_name,
-                       p.target_price, p.sku_id
+                       p.target_price, p.sku_id, p.tenant_id
                 FROM products p
                 WHERE p.is_active = true
-            """))
-            # 使用mappings()获取字典格式
+            """
+            params = {}
+
+            if tenant_id:
+                sql += " AND p.tenant_id = :tenant_id"
+                params["tenant_id"] = tenant_id
+
+            result = session.execute(text(sql), params)
             return [dict(row._mapping) for row in result]
 
     def get_alert_rules(self, product_fk: int) -> List[Dict]:
@@ -230,36 +286,61 @@ class PriceMonitorEngine:
             session.commit()
 
     async def crawl_product_price(self, product: Dict) -> Optional[float]:
-        """爬取单个商品价格"""
+        """爬取单个商品价格（集成熔断器+重试）"""
         platform = product["platform"]
         if platform not in PLATFORM_CRAWLERS:
             logger.warning(f"不支持的平台: {platform}")
             return None
 
+        # 检查熔断器
+        circuit_breaker = get_circuit_breaker(platform)
+        if not circuit_breaker.is_available():
+            logger.warning(f"[熔断] {platform} 熔断器打开，跳过爬取")
+            self.save_price_history(product["id"], 0, "skipped", f"平台{platform}熔断中")
+            return None
+
         crawler_class = PLATFORM_CRAWLERS[platform]
         crawler = crawler_class(self.browser_data_dir, headless=self.headless)
 
-        try:
+        retry_handler = RetryWithBackoff(max_retries=3, base_delay=2.0)
+
+        async def do_crawl():
+            """单次爬取操作"""
             await crawler.init_browser()
             result = await crawler.crawl_price(product["product_url"], product.get("sku_id"))
             await crawler.close()
+            return result
+
+        try:
+            result = await retry_handler.execute(do_crawl)
 
             if result["crawl_status"] == "success":
+                circuit_breaker.record_success()
                 return result["price"]
             else:
+                circuit_breaker.record_failure()
                 logger.error(f"爬取失败: {result['error_msg']}")
                 self.save_price_history(product["id"], 0, "failed", result["error_msg"])
                 return None
 
         except Exception as e:
+            circuit_breaker.record_failure()
             logger.error(f"爬虫异常: {e}")
-            await crawler.close()
+            try:
+                await crawler.close()
+            except:
+                pass
             return None
 
-    async def monitor_all_products(self) -> Dict:
-        """监控所有商品（完整流程）"""
-        products = self.get_active_products()
-        logger.info(f"开始监控 {len(products)} 个商品")
+    async def monitor_all_products(self, tenant_id: Optional[int] = None, trigger_source: str = "scheduler") -> Dict:
+        """监控所有商品（可选租户隔离）"""
+        products = self.get_active_products(tenant_id)
+        logger.info(f"开始监控 {len(products)} 个商品" + (f" [tenant={tenant_id}]" if tenant_id else ""))
+
+        # 创建爬取任务记录
+        job_id = None
+        if tenant_id:
+            job_id = self.create_crawl_job(tenant_id, job_type="scheduled", trigger_source=trigger_source)
 
         results = {
             "total": len(products),
@@ -267,6 +348,7 @@ class PriceMonitorEngine:
             "failed": 0,
             "alerts": 0,
             "alert_details": [],
+            "job_id": job_id,
         }
 
         alert_engine = PriceAlertEngine(cooldown_hours=config.alert.ALERT_COOLDOWN_HOURS)
@@ -308,11 +390,23 @@ class PriceMonitorEngine:
                     # 记录告警日志
                     self.save_alert_log(alert, push_results)
 
+        # 更新爬取任务记录
+        if job_id:
+            status = "success" if results["failed"] == 0 else ("partial" if results["success"] > 0 else "failed")
+            self.update_crawl_job(
+                job_id=job_id,
+                status=status,
+                products_total=results["total"],
+                products_success=results["success"],
+                products_failed=results["failed"],
+                alerts_triggered=results["alerts"]
+            )
+
         logger.info(f"监控完成: 成功{results['success']}, 失败{results['failed']}, 告警{results['alerts']}")
         return results
 
 
-async def run_monitor():
-    """运行监控任务"""
+async def run_monitor(tenant_id: Optional[int] = None):
+    """运行监控任务（可选租户隔离）"""
     engine = PriceMonitorEngine()
-    return await engine.monitor_all_products()
+    return await engine.monitor_all_products(tenant_id)

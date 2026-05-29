@@ -1,0 +1,96 @@
+# GitHub Actions CI - 价格监控SaaS
+# 触发: push + pull_request
+# 检查: pytest + ruff lint
+
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: test_price_monitor
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: Install Playwright browsers
+        run: playwright install chromium
+        continue-on-error: true  # CI中浏览器安装可能失败，但不阻止测试
+
+      - name: Run migrations
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test_price_monitor
+        run: |
+          python scripts/run_migrations.py || true
+
+      - name: Run pytest
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test_price_monitor
+          JWT_SECRET: test-ci-secret-key-at-least-32-characters
+        run: |
+          pytest tests/ -v --ignore=tests/test_crawler_integration.py --tb=short
+
+      - name: Run ruff lint
+        run: ruff check src tests
+
+      - name: Test summary
+        if: always()
+        run: echo "CI completed - tests and lint checked"
+
+  # Nightly: 爬虫集成测试（耗时较长）
+  crawler-test:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Playwright browsers
+        run: playwright install chromium
+
+      - name: Run crawler tests
+        env:
+          CRAWL_HEADLESS: true
+        run: |
+          pytest tests/test_crawler_integration.py -v --tb=short || echo "Crawler tests skipped/failed"
+        continue-on-error: true

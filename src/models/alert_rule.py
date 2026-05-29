@@ -1,6 +1,6 @@
 """告警规则模型"""
 
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, Text, Index
 from sqlalchemy.orm import relationship
 from .base import Base, TimestampMixin
 
@@ -11,6 +11,7 @@ class AlertRule(Base, TimestampMixin):
     __tablename__ = "alert_rules"
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)  # 租户隔离
     product_fk = Column(Integer, ForeignKey("products.id"), nullable=False)
     rule_type = Column(String(20), nullable=False)  # price_drop/price_raise/stock_change
     threshold = Column(Numeric(8, 4), nullable=False)  # 0.10 = 10%
@@ -22,6 +23,10 @@ class AlertRule(Base, TimestampMixin):
 
     # 关联
     product = relationship("Product", back_populates="alert_rules")
+
+    __table_args__ = (
+        Index("idx_alert_rules_tenant_id", "tenant_id"),
+    )
 
     def __repr__(self):
         return f"<AlertRule {self.rule_type}: {self.threshold} for product {self.product_fk}>"

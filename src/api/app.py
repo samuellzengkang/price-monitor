@@ -5,10 +5,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pathlib import Path
+from sqlalchemy import text
 
 from src.config import config, PROJECT_ROOT
 from src.api.middleware import TenantRateLimitMiddleware
-from src.api.routers import auth, products, prices, alerts, monitor
+from src.api.routers import auth, products, prices, alerts, monitor, stats, platforms
+from src.infrastructure.db.session import get_db
 
 # 创建应用
 app = FastAPI(
@@ -35,6 +37,8 @@ app.include_router(products.router, prefix="/api/products", tags=["商品"])
 app.include_router(prices.router, prefix="/api/prices", tags=["价格"])
 app.include_router(alerts.router, prefix="/api/alerts", tags=["告警"])
 app.include_router(monitor.router, prefix="/api/monitor", tags=["监控"])
+app.include_router(stats.router, prefix="/api/stats", tags=["统计"])
+app.include_router(platforms.router, prefix="/api/platforms", tags=["平台"])
 
 # 静态文件
 web_dir = PROJECT_ROOT / "web"
@@ -71,3 +75,24 @@ async def register_page():
     if register_path.exists():
         return FileResponse(str(register_path))
     return {"message": "Register page not found"}
+
+
+# 健康检查端点（Kubernetes探针）
+@app.get("/health")
+async def health_check():
+    """服务健康检查（无需认证）"""
+    return {"status": "ok", "service": "price-monitor-api"}
+
+
+@app.get("/ready")
+async def readiness_check():
+    """就绪检查（检查DB连接）"""
+    try:
+        # 快速DB连接检查
+        from sqlalchemy import create_engine
+        engine = create_engine(config.db.DATABASE_URL)
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"status": "ready", "db": "up"}
+    except Exception as e:
+        return {"status": "not_ready", "db": "down", "error": str(e)}

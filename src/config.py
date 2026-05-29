@@ -1,6 +1,7 @@
 """统一配置管理（复用erp-ai模式）"""
 
 from pathlib import Path
+from typing import List
 from pydantic_settings import BaseSettings
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -32,6 +33,12 @@ class CrawlerConfig(BaseSettings):
     CRAWL_HEADLESS: bool = True
     CRAWL_DELAY_SECONDS: int = 2
     BROWSER_DATA_DIR: str = str(PROJECT_ROOT / "browser_data")
+    ENABLED_PLATFORMS: str = "taobao,tmall"  # 启用平台列表（逗号分隔）
+
+    @property
+    def enabled_platforms_list(self) -> List[str]:
+        """获取启用平台列表"""
+        return [p.strip() for p in self.ENABLED_PLATFORMS.split(",") if p.strip()]
 
     class Config:
         env_file = str(PROJECT_ROOT / ".env")
@@ -60,12 +67,40 @@ class AlertConfig(BaseSettings):
         extra = "ignore"
 
 
+class AuthConfig(BaseSettings):
+    """认证配置"""
+
+    JWT_SECRET: str  # 必填，启动时若无则fail fast
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_HOURS: int = 24
+
+    class Config:
+        env_file = str(PROJECT_ROOT / ".env")
+        env_file_encoding = "utf-8"
+        extra = "ignore"
+
+
+class SchedulerConfig(BaseSettings):
+    """调度器配置"""
+
+    SCHEDULER_ENABLED: bool = True
+    SCHEDULER_INTERVAL_HOURS: int = 6  # 默认全局调度间隔
+    SCHEDULER_MAX_CONCURRENT: int = 3  # 租户并发上限（Semaphore）
+
+    class Config:
+        env_file = str(PROJECT_ROOT / ".env")
+        env_file_encoding = "utf-8"
+        extra = "ignore"
+
+
 class AppConfig(BaseSettings):
     """应用全局配置"""
 
     db: DatabaseConfig = DatabaseConfig()
     crawler: CrawlerConfig = CrawlerConfig()
     alert: AlertConfig = AlertConfig()
+    auth: AuthConfig  # 必填，不提供默认实例
+    scheduler: SchedulerConfig = SchedulerConfig()
 
     # API
     API_HOST: str = "127.0.0.1"
@@ -77,8 +112,14 @@ class AppConfig(BaseSettings):
         extra = "ignore"
 
 
-# 单例
-config = AppConfig()
+# 单例（延迟初始化，确保JWT_SECRET必填）
+def _init_config() -> AppConfig:
+    """初始化配置，JWT_SECRET必填"""
+    auth_config = AuthConfig()
+    return AppConfig(auth=auth_config)
+
+
+config = _init_config()
 
 
 def get_db_config() -> DatabaseConfig:

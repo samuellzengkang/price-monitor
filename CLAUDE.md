@@ -1,11 +1,11 @@
 # 价格监控MVP
 
 **项目**: ~/price-monitor/ | **技术栈**: Python/Playwright/FastAPI/PostgreSQL
-**当前版本**: v0.6-frontend-optimization | **归档**: ~/price-monitor/.archive/
+**当前版本**: v0.7-phase0-complete | **归档**: ~/price-monitor/.archive/
 
 ---
 
-## 多租户SaaS架构（v0.5）
+## 多租户SaaS架构（v0.7）
 
 ### 认证流程
 
@@ -16,6 +16,8 @@
 | `/api/products/*` | 商品管理（租户隔离） | Bearer Token |
 | `/api/prices/*` | 价格查询（租户隔离） | Bearer Token |
 | `/api/alerts/*` | 告警规则（租户隔离） | Bearer Token |
+| `/api/monitor/*` | 监控任务（租户隔离） | Bearer Token |
+| `/api/stats` | 统计信息（租户隔离） | Bearer Token |
 
 ### 租户隔离机制
 
@@ -23,7 +25,21 @@
 JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id)
 ```
 
-所有业务表（products/price_history/alert_rules）添加 `tenant_id` 字段。
+**全路由租户隔离（v0.7完成）**:
+- ✅ products: ProductRepository + Depends(get_current_tenant)
+- ✅ prices: PriceRepository + Depends(get_current_tenant)
+- ✅ alerts: AlertRepository + Depends(get_current_tenant)
+- ✅ monitor: tenant_id参数传递 + Depends(get_current_tenant)
+- ✅ stats: tenant_id过滤 + Depends(get_current_tenant)
+
+### API限流（v0.7完成）
+
+| 端点 | 限制 | 说明 |
+|------|------|------|
+| `/api/monitor/run` | 10次/小时/租户 | 防止滥用监控触发 |
+| `/api/products` | 60次/分钟/租户 | 商品操作限流 |
+| `/api/prices` | 100次/分钟/租户 | 价格查询限流 |
+| `/api/alerts` | 30次/分钟/租户 | 告警配置限流 |
 
 ### 前端页面
 
@@ -74,11 +90,12 @@ JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id
 ```
 ┌─────────────────────────────────────────────────────┐
 │  Web层: Bootstrap Dashboard → http://127.0.0.1:8001 │
-│  API层: FastAPI (auth/products/prices/alerts)       │
+│  API层: FastAPI (auth/products/prices/alerts/stats) │
 │  认证层: JWT Token + TenantContext (ContextVar)     │
 │  数据层: PostgreSQL (tenant_id隔离)                 │
 │  爬虫层: Taobao/JD/1688/Doudian → Playwright       │
 │  告警层: PriceAlertEngine → WeCom/Feishu/DingTalk   │
+│  限流层: TenantRateLimitMiddleware (租户级)         │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -97,8 +114,8 @@ JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id
 # 测试爬虫（显示浏览器窗口便于登录）
 .venv/bin/python scripts/test_crawler.py --platform taobao --url "商品URL" --no-headless
 
-# 运行前端API测试
-.venv/bin/python -m pytest tests/test_frontend_api.py -v
+# 运行租户隔离测试
+.venv/bin/python -m pytest tests/test_tenant_isolation.py -v
 ```
 
 ---
@@ -116,6 +133,7 @@ JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id
 | `/api/prices/latest` | GET | 最新价格列表 |
 | `/api/alerts/` | GET/POST/DELETE | 告警规则 |
 | `/api/monitor/run` | POST | 触发监控 |
+| `/api/monitor/status` | GET | 监控状态 |
 | `/api/stats` | GET | 统计信息 |
 | `/login` | GET | 登录页面 |
 | `/register` | GET | 注册页面 |
@@ -126,8 +144,9 @@ JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id
 ## 环境变量
 
 | 变量 | 说明 | 默认值 |
-|------|------|------|
+|------|------|--------|
 | `DATABASE_URL` | PostgreSQL连接 | ✅ 必需 |
+| `JWT_SECRET` | JWT密钥（至少32字符） | ✅ 必需 |
 | `WECOM_WEBHOOK_URL` | 企业微信推送 | 预留 |
 | `FEISHU_WEBHOOK_URL` | 飞书推送 | 预留 |
 | `DINGTALK_WEBHOOK_URL` | 钉钉推送 | 预留 |
@@ -144,7 +163,8 @@ JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id
 | v0.3 | RESTful API+Dashboard | 77KB |
 | v0.4 | 爬虫验证状态记录 | - |
 | v0.5 | 多租户SaaS架构 | 13KB |
-| **v0.6** | **前端优化** | **-** |
+| v0.6 | 前端优化 | - |
+| **v0.7** | **Phase 0完成（全路由租户隔离+限流）** | **-** |
 
 ---
 
@@ -158,4 +178,4 @@ JWT Token → payload.tenant_id → ContextVar → Repository层filter(tenant_id
 
 ---
 
-**最后更新**: 2026-05-26 | **版本**: v0.6-frontend-optimization | **状态**: 开发完成
+**最后更新**: 2026-05-29 | **版本**: v0.7-phase0-complete | **状态**: Phase 0完成

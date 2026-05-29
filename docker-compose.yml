@@ -1,0 +1,74 @@
+# Docker Compose - 价格监控SaaS完整部署
+# 服务: api + scheduler + postgres
+
+services:
+  # PostgreSQL数据库
+  postgres:
+    image: postgres:16-alpine
+    container_name: price-monitor-postgres
+    environment:
+      POSTGRES_DB: price_monitor
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # API服务
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: price-monitor-api
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres123@postgres:5432/price_monitor
+      JWT_SECRET: ${JWT_SECRET:-price-monitor-jwt-secret-key-docker-2026}
+      CRAWL_HEADLESS: true
+      SCHEDULER_ENABLED: false  # API不运行调度器
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    command: python scripts/start_api.py
+
+  # 调度器服务（独立进程）
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: price-monitor-scheduler
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres123@postgres:5432/price_monitor
+      JWT_SECRET: ${JWT_SECRET:-price-monitor-jwt-secret-key-docker-2026}
+      CRAWL_HEADLESS: true
+      SCHEDULER_ENABLED: true
+      SCHEDULER_INTERVAL_HOURS: ${SCHEDULER_INTERVAL:-6}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    command: python scripts/run_scheduler.py
+
+volumes:
+  postgres_data:
+
+networks:
+  default:
+    name: price-monitor-network
